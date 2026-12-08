@@ -115,6 +115,9 @@ interface AumixStoreState {
   setCrossfadeSec: (sec: CrossfadeDuration) => void;
   setCrossfadeProgress: (isCrossfading: boolean, progress: number) => void;
   togglePlayFullSong: (deckId?: DeckId) => void;
+  updateHookWindow: (deckId: DeckId, startSec: number, endSec: number) => void;
+  cueTrackOnStandby: (track: Track) => void;
+  replaceStandbyTrack: () => void;
   swapDecksAfterCrossfade: () => void;
   setQueue: (queue: QueueTrack[]) => void;
   addLocalTracksToQueue: (tracks: Track[]) => void;
@@ -251,6 +254,77 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
         effectiveEndSec: endSec,
       };
       return deckId === "A" ? { deckA: updatedDeck } : { deckB: updatedDeck };
+    }),
+
+  updateHookWindow: (deckId, startSec, endSec) =>
+    set((state) => {
+      const deck = deckId === "A" ? state.deckA : state.deckB;
+      if (!deck.track) return state;
+      const safeStart = Math.max(0, Math.min(startSec, endSec - 12));
+      const safeEnd = Math.min(
+        Math.max(safeStart + 12, endSec),
+        Math.max(30, deck.duration - 1)
+      );
+      const updatedTrack: Track = {
+        ...deck.track,
+        hookStartSec: Math.round(safeStart),
+        hookEndSec: Math.round(safeEnd),
+      };
+      const updatedDeck: DeckState = {
+        ...deck,
+        track: updatedTrack,
+        effectiveStartSec: Math.round(safeStart),
+        effectiveEndSec: Math.round(safeEnd),
+      };
+      return deckId === "A" ? { deckA: updatedDeck } : { deckB: updatedDeck };
+    }),
+
+  cueTrackOnStandby: (track) =>
+    set((state) => {
+      const standbyId: DeckId = state.activeDeck === "A" ? "B" : "A";
+      const oldStandby = standbyId === "A" ? state.deckA : state.deckB;
+      const nextDeck = makeDeckForTrack(
+        standbyId,
+        track,
+        state.hookIntensity,
+        0,
+        false
+      );
+      const filteredQueue = state.queue.filter((q) => q.id !== track.id);
+      const reQueued = oldStandby.track
+        ? [
+            {
+              ...oldStandby.track,
+              queueItemId: `qi-requeue-${oldStandby.track.id}-${Date.now()}`,
+              upvotes: 0,
+              downvotes: 0,
+              score: 0,
+            },
+            ...filteredQueue,
+          ]
+        : filteredQueue;
+      return {
+        queue: reQueued,
+        ...(standbyId === "A" ? { deckA: nextDeck } : { deckB: nextDeck }),
+      };
+    }),
+
+  replaceStandbyTrack: () =>
+    set((state) => {
+      const standbyId: DeckId = state.activeDeck === "A" ? "B" : "A";
+      const [nextQueued, ...rest] = state.queue;
+      if (!nextQueued) return state;
+      const nextDeck = makeDeckForTrack(
+        standbyId,
+        nextQueued,
+        state.hookIntensity,
+        0,
+        false
+      );
+      return {
+        queue: rest,
+        ...(standbyId === "A" ? { deckA: nextDeck } : { deckB: nextDeck }),
+      };
     }),
 
   swapDecksAfterCrossfade: () =>

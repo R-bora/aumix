@@ -1,36 +1,33 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowLeft,
-  Disc3,
   ListMusic,
   Moon,
   Pause,
   Play,
+  Plus,
   QrCode,
-  Radio,
   Shield,
-  ShieldAlert,
-  Shuffle,
   Sliders,
   Users,
-  Zap,
+  X,
 } from "lucide-react";
 import { useAumixStore } from "@/store/useAumixStore";
 import { dualDeckEngine } from "@/lib/dual-deck-engine";
-import { DeckCard } from "@/components/DeckCard";
+import { formatTime } from "@/lib/set-generator";
+import { InteractiveWaveform } from "@/components/InteractiveWaveform";
 import { QrInviteModal } from "@/components/QrInviteModal";
 import { QueueDrawer } from "@/components/QueueDrawer";
 import { OledDimOverlay } from "@/components/OledDimOverlay";
+import { PlayNextModal } from "@/components/PlayNextModal";
+import { ChangeVibeModal } from "@/components/ChangeVibeModal";
 import { CrossfadeDuration } from "@/types/aumix";
 
 function PartyConsoleInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const urlRoom = searchParams.get("room");
 
@@ -51,13 +48,14 @@ function PartyConsoleInner() {
     vetoCount,
     vetoThreshold,
     wakeLockActive,
-    wakeLockSupported,
     oledDimMode,
     statusBanner,
     catalog,
     initPartySession,
     setCrossfadeSec,
     togglePlayFullSong,
+    updateHookWindow,
+    replaceStandbyTrack,
     setQueue,
     updateRoomTelemetry,
     setWakeLockStatus,
@@ -67,20 +65,23 @@ function PartyConsoleInner() {
 
   const [qrOpen, setQrOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [playNextOpen, setPlayNextOpen] = useState(false);
+  const [changeVibeOpen, setChangeVibeOpen] = useState(false);
+  const [confirmExit, setConfirmExit] = useState(false);
+
   const wakeSentinelRef = useRef<WakeLockSentinel | null>(null);
   const initializedRef = useRef(false);
 
   const activeDeckState = activeDeck === "A" ? deckA : deckB;
   const standbyDeckState = activeDeck === "A" ? deckB : deckA;
 
-  // Bootstrap session if user landed directly on /party without passing through Wizard
+  // Bootstrap session if user landed directly on /party
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
 
     const bootstrap = async () => {
       if (deckA.track && (!urlRoom || urlRoom.toUpperCase() === roomCode)) {
-        // Ensure server room exists for this session
         await fetch(`/api/rooms/${encodeURIComponent(roomCode)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -161,6 +162,20 @@ function PartyConsoleInner() {
     dualDeckEngine.mountYouTubeDecks("yt-player-a", "yt-player-b");
   }, []);
 
+  // Spacebar toggles Play / Pause like naux.party
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        dualDeckEngine.togglePlayPause();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   // Screen Wake Lock API integration + visibility re-acquisition
   useEffect(() => {
     const supported =
@@ -188,13 +203,9 @@ function PartyConsoleInner() {
     };
 
     requestWakeLock();
-
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        requestWakeLock();
-      }
+      if (document.visibilityState === "visible") requestWakeLock();
     };
-
     document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
@@ -232,13 +243,12 @@ function PartyConsoleInner() {
     }).catch(() => {});
   }, []);
 
-  // Periodic host heartbeat sync
   useEffect(() => {
     const id = setInterval(syncRoomState, 2000);
     return () => clearInterval(id);
   }, [syncRoomState]);
 
-  // Subscribe to Room SSE for live guest votes, suggestions & >50% veto skips
+  // Subscribe to Room SSE for live crowd votes, suggestions & >50% veto skips
   useEffect(() => {
     if (!roomCode) return;
     const es = new EventSource(
@@ -257,7 +267,6 @@ function PartyConsoleInner() {
           vetoWindowExpiresAt: snapshot.vetoWindowExpiresAt,
         });
 
-        // Merge crowd-sorted queue when lengths or order differ
         if (Array.isArray(snapshot.queue)) {
           const sameIds =
             snapshot.queue.length === currentStore.queue.length &&
@@ -271,16 +280,13 @@ function PartyConsoleInner() {
           }
         }
 
-        // Trigger emergency crossfade if >50% of guests vetoed within 15s
         if (
           snapshot.emergencySkipToken > currentStore.lastEmergencySkipToken
         ) {
           updateRoomTelemetry({
             lastEmergencySkipToken: snapshot.emergencySkipToken,
           });
-          setStatusBanner(
-            "Crowd Veto Passed (>50%) — Triggering emergency crossfade!"
-          );
+          setStatusBanner("CROWD VETO PASSED (>50%) — CROSSFADING NOW");
           setTimeout(() => setStatusBanner(null), 3500);
           dualDeckEngine.triggerCrossfade(900, true);
         }
@@ -289,10 +295,19 @@ function PartyConsoleInner() {
       }
     });
 
-    return () => {
-      es.close();
-    };
+    return () => es.close();
   }, [roomCode, setQueue, setStatusBanner, updateRoomTelemetry]);
+
+  const handleExitClick = () => {
+    if (!confirmExit) {
+      setConfirmExit(true);
+      setTimeout(() => setConfirmExit(false), 3000);
+      return;
+    }
+    dualDeckEngine.pauseDeck("A");
+    dualDeckEngine.pauseDeck("B");
+    router.push("/");
+  };
 
   const remainingSec = activeDeckState.track
     ? Math.max(
@@ -303,11 +318,32 @@ function PartyConsoleInner() {
       )
     : 0;
 
-  return (
-    <div className="relative min-h-screen bg-[#09090B] pb-32">
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-club-radial" />
+  const agentMessage = statusBanner
+    ? statusBanner
+    : isCrossfading
+    ? `CROSSFADING DECK ${activeDeck} → DECK ${
+        activeDeck === "A" ? "B" : "A"
+      } (${Math.round(crossfadeProgress * 100)}%)`
+    : activeDeckState.playFullSong
+    ? `THIS ONE PLAYS IN FULL · ${
+        standbyDeckState.track
+          ? `NEXT: ${standbyDeckState.track.title.toUpperCase()}`
+          : "AUTONOMOUS MODE"
+      }`
+    : `CUTTING AT ${formatTime(activeDeckState.effectiveEndSec)} · ${
+        standbyDeckState.track
+          ? `BRINGING IN ${standbyDeckState.track.title.toUpperCase()} (${
+              standbyDeckState.track.bpm
+            } BPM)`
+          : "QUEUING NEXT"
+      }`;
 
-      {/* Offscreen YouTube Dual-Deck Containers (200x200 ensures YT API playback & volume control) */}
+  return (
+    <main className="relative flex h-dvh flex-col overflow-hidden bg-[#080808] px-[4vw] py-[2.2vh]">
+      {/* Ambient Radial Lime Glow Behind Live Deck */}
+      <div className="pointer-events-none fixed -left-[20vw] top-[10vh] h-[90vh] w-[90vw] animate-pulse-glow rounded-full bg-[radial-gradient(closest-side,rgba(200,255,0,0.14),transparent)]" />
+
+      {/* Offscreen YouTube Dual-Deck Containers */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed -left-[9999px] top-0 h-[220px] w-[440px] opacity-0"
@@ -316,172 +352,225 @@ function PartyConsoleInner() {
         <div id="yt-player-b" />
       </div>
 
-      {/* Top DJ Console Bar */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="rounded-xl border border-white/10 bg-white/[0.04] p-2 text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
-              title="Back to Vibe Launcher"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <div className="flex items-center gap-2">
-              <Disc3 className="h-5 w-5 text-[#8B5CF6]" />
-              <span className="font-extrabold tracking-tight text-white">
-                AUMIX
-              </span>
-            </div>
+      {/* BAND 1 — TOP HEADER BAR */}
+      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <span className="font-display text-3xl uppercase tracking-tight text-[#C8FF00] md:text-4xl">
+            AUMIX
+          </span>
 
-            <span className="hidden items-center gap-1.5 rounded-full border border-[#8B5CF6]/35 bg-[#8B5CF6]/15 px-3 py-1 font-mono text-[11px] font-semibold text-[#C4B5FD] md:inline-flex">
-              <Activity className="h-3 w-3" />
-              {vibe.toUpperCase()} • {energyCurve.toUpperCase()}
+          {/* Vibe Summary Pill -> Opens Change Vibe Modal */}
+          <button
+            onClick={() => setChangeVibeOpen(true)}
+            className="hidden items-center gap-2 rounded-full border-2 border-white/20 bg-white/[0.03] px-3.5 py-1 text-xs font-semibold uppercase tracking-wide text-white/75 transition hover:border-white/50 lg:inline-flex"
+          >
+            <span className="max-w-[260px] truncate">
+              {vibe.replace("-", " ")} · {energyCurve.replace("-", " ")} ·{" "}
+              {hookIntensity === "fast-45"
+                ? "45S"
+                : hookIntensity === "balanced-75"
+                ? "75S"
+                : "FULL"}
             </span>
-          </div>
+            <span className="font-display text-xs text-[#C8FF00]">CHANGE</span>
+          </button>
+        </div>
 
-          {/* Right Status & Controls */}
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Engine Mode Toggle */}
-            <div className="flex items-center rounded-xl border border-white/10 bg-[#121216] p-1 text-xs">
-              <button
-                onClick={() => dualDeckEngine.switchAudioMode("youtube")}
-                className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                  audioMode === "youtube"
-                    ? "bg-[#8B5CF6] text-white"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                YouTube Mix
-              </button>
-              <button
-                onClick={() => dualDeckEngine.switchAudioMode("webaudio")}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-                  audioMode === "webaudio"
-                    ? "bg-[#06B6D4] text-zinc-950 font-semibold"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <Sliders className="h-3 w-3" />
-                Web Audio
-              </button>
-            </div>
+        {/* Right Controls */}
+        <div className="ml-auto flex items-center gap-2">
+          {/* QR Room Pill */}
+          <button
+            onClick={() => setQrOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#C8FF00]/60 bg-[#C8FF00]/10 px-3 py-1.5 font-mono text-xs font-bold text-[#C8FF00] transition hover:bg-[#C8FF00]/20"
+            title="Show Crowd QR Code"
+          >
+            <QrCode className="h-3.5 w-3.5" />
+            <span>{roomCode}</span>
+            <span className="hidden items-center gap-1 text-white/80 sm:inline-flex">
+              · <Users className="h-3 w-3" /> {activeGuests}
+            </span>
+          </button>
 
-            {/* Wake Lock Indicator */}
-            <div
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[11px] ${
-                wakeLockActive
-                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                  : "border-white/10 bg-white/[0.04] text-zinc-400"
-              }`}
-              title={
-                wakeLockSupported
-                  ? "Screen Wake Lock prevents sleep"
-                  : "Wake Lock not supported on this browser"
-              }
-            >
-              {wakeLockActive ? (
-                <Shield className="h-3.5 w-3.5" />
-              ) : (
-                <ShieldAlert className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden sm:inline">
-                {wakeLockActive ? "WAKE LOCK" : "SLEEP GUARD"}
-              </span>
-            </div>
+          {/* Engine Mode Pill */}
+          <button
+            onClick={() =>
+              dualDeckEngine.switchAudioMode(
+                audioMode === "youtube" ? "webaudio" : "youtube"
+              )
+            }
+            className={`hidden items-center gap-1 rounded-full border-2 px-3 py-1.5 font-mono text-xs font-bold transition sm:inline-flex ${
+              audioMode === "webaudio"
+                ? "border-[#C8FF00] bg-[#C8FF00] text-[#080808]"
+                : "border-white/25 text-white/75 hover:border-white/50"
+            }`}
+            title="Switch between YouTube Dual-Deck and Web Audio GainNode Engine"
+          >
+            <Sliders className="h-3.5 w-3.5" />
+            {audioMode === "webaudio" ? "WEB AUDIO" : "YT MIX"}
+          </button>
 
-            {/* OLED Dim Mode */}
-            <button
-              onClick={() => setOledDimMode(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.1]"
-              title="Pure #000000 OLED Battery Saver"
-            >
-              <Moon className="h-3.5 w-3.5 text-[#F59E0B]" />
-              <span className="hidden sm:inline">OLED Dim</span>
-            </button>
+          {/* Wake Lock & OLED Dim */}
+          <button
+            onClick={() => setOledDimMode(true)}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border-2 border-white/25 text-white/80 transition hover:border-[#C8FF00] hover:text-[#C8FF00]"
+            title={
+              wakeLockActive
+                ? "Wake Lock Active · Tap for #000000 OLED Dim Mode"
+                : "OLED Battery Saver Mode"
+            }
+          >
+            {wakeLockActive ? (
+              <Moon className="h-4 w-4 text-[#C8FF00]" />
+            ) : (
+              <Shield className="h-4 w-4" />
+            )}
+          </button>
 
-            {/* Room Code + QR Modal */}
-            <button
-              onClick={() => setQrOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#06B6D4]/45 bg-[#06B6D4]/15 px-3.5 py-1.5 font-mono text-xs font-bold text-[#06B6D4] transition hover:bg-[#06B6D4]/25"
-            >
-              <QrCode className="h-3.5 w-3.5" />
-              {roomCode}
-              <span className="flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5 text-[10px] text-white">
-                <Users className="h-2.5 w-2.5" />
-                {activeGuests}
-              </span>
-            </button>
-          </div>
+          {/* Pause / Elapsed Timer Pill */}
+          <button
+            onClick={() => dualDeckEngine.togglePlayPause()}
+            aria-label="Pause (space)"
+            className="inline-flex h-10 items-center gap-2 rounded-full border-2 border-white/30 px-4 font-mono text-xs font-bold tabular-nums text-white transition hover:border-white md:h-12 md:text-sm"
+          >
+            {activeDeckState.isPlaying ? (
+              <Pause className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <Play className="h-3.5 w-3.5 fill-current text-[#C8FF00]" />
+            )}
+            <span>
+              {formatTime(activeDeckState.currentTime)} /{" "}
+              {formatTime(activeDeckState.duration)}
+            </span>
+          </button>
+
+          {/* Two-Tap Safe Exit */}
+          <button
+            onClick={handleExitClick}
+            aria-label="Exit party"
+            className={`flex h-10 items-center justify-center rounded-full border-2 transition md:h-12 ${
+              confirmExit
+                ? "border-[#C8FF00] bg-[#C8FF00] px-4 font-display text-sm uppercase tracking-wider text-[#080808]"
+                : "w-10 border-white/30 text-white/80 hover:border-white md:w-12"
+            }`}
+          >
+            {confirmExit ? "END PARTY? TAP AGAIN" : <X className="h-5 w-5" />}
+          </button>
         </div>
       </header>
 
-      {/* Main Console Stage */}
-      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
-        {/* Live Toast / Status Banner */}
-        <AnimatePresence>
-          {statusBanner && (
-            <motion.div
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[#F59E0B]/40 bg-[#F59E0B]/15 px-4 py-2.5 text-xs font-medium text-[#FDE68A]"
-            >
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-[#F59E0B]" />
-                {statusBanner}
-              </div>
-              <button
-                onClick={() => setStatusBanner(null)}
-                className="text-zinc-300 hover:text-white"
-              >
-                Dismiss
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+      {/* Mobile Vibe Pill Row */}
+      <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 lg:hidden">
+        <button
+          onClick={() => setChangeVibeOpen(true)}
+          className="inline-flex items-center gap-2 rounded-full border border-white/20 px-3 py-1 text-[11px] font-semibold uppercase text-white/75"
+        >
+          <span className="truncate">{vibe.replace("-", " ")}</span>
+          <span className="font-display text-[#C8FF00]">CHANGE</span>
+        </button>
+        {vetoCount > 0 && (
+          <span className="font-mono text-[11px] text-rose-400">
+            VETO {vetoCount}/{vetoThreshold}
+          </span>
+        )}
+      </div>
 
-        {/* Crossfade Live Telemetry Strip */}
-        <div className="glass-card mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                isCrossfading
-                  ? "animate-ping bg-[#06B6D4]"
-                  : activeDeckState.isPlaying
-                  ? "bg-emerald-400"
-                  : "bg-zinc-500"
-              }`}
-            />
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-white">
-                {isCrossfading
-                  ? `CROSSFADING DECK ${activeDeck} → DECK ${
-                      activeDeck === "A" ? "B" : "A"
-                    } (${Math.round(crossfadeProgress * 100)}%)`
-                  : `DUAL-DECK AUTONOMOUS MIXER • ${
-                      audioMode === "youtube"
-                        ? "YOUTUBE IFRAME ENGINE"
-                        : "WEB AUDIO LOGARITHMIC ENGINE"
-                    }`}
-              </p>
-              <p className="text-[11px] text-zinc-400">
-                {standbyDeckState.track
-                  ? `Standby Deck ${standbyDeckState.deckId} pre-buffered: "${standbyDeckState.track.title}"`
-                  : "Loading next track..."}
-              </p>
+      {/* BAND 2 — DUAL-DECK STAGE */}
+      <section className="relative z-10 flex min-h-0 flex-1 flex-col gap-6 pt-[2vh] md:flex-row">
+        {/* LEFT COLUMN: LIVE HERO DECK */}
+        <div className="flex min-h-0 w-full flex-1 flex-col justify-between md:w-[60%]">
+          <div className="min-h-0">
+            <div className="mb-1.5 flex flex-wrap items-center gap-2.5">
+              <span className="font-display text-lg uppercase tracking-wider text-white/50 md:text-xl">
+                DECK {activeDeck}
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-display text-lg uppercase tracking-wider text-[#C8FF00] md:text-xl">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#C8FF00]" />
+                LIVE
+              </span>
+              {activeDeckState.playFullSong && (
+                <span className="font-display text-lg uppercase tracking-wider text-white/80 md:text-xl">
+                  · FULL
+                </span>
+              )}
+              {activeDeckState.track && (
+                <span className="ml-auto rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-xs text-white/70">
+                  {activeDeckState.track.bpm} BPM
+                </span>
+              )}
             </div>
+
+            {activeDeckState.track ? (
+              <>
+                <h1 className="line-clamp-2 font-display text-[clamp(44px,min(7.8vw,13vh),150px)] uppercase leading-[0.88] tracking-[-0.01em] text-white">
+                  {activeDeckState.track.title}
+                </h1>
+                <p className="mt-2 truncate text-lg font-semibold text-white/75 md:text-2xl">
+                  {activeDeckState.track.artist}
+                </p>
+              </>
+            ) : (
+              <h1 className="font-display text-5xl uppercase text-white/40">
+                LOADING DECK...
+              </h1>
+            )}
           </div>
 
-          <div className="flex items-center gap-4">
-            {vetoCount > 0 && (
-              <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1 font-mono text-xs text-rose-300">
-                Crowd Veto: {vetoCount}/{vetoThreshold}
+          {/* Interactive Draggable IN/OUT Waveform */}
+          {activeDeckState.track && (
+            <div className="pt-3">
+              <InteractiveWaveform
+                trackId={activeDeckState.track.id}
+                currentTime={activeDeckState.currentTime}
+                duration={activeDeckState.duration}
+                inSec={activeDeckState.effectiveStartSec}
+                outSec={activeDeckState.effectiveEndSec}
+                bpm={activeDeckState.track.bpm}
+                isPlaying={activeDeckState.isPlaying}
+                playFullSong={activeDeckState.playFullSong}
+                onSeek={(sec) => dualDeckEngine.seekDeck(activeDeck, sec)}
+                onChangeMarkers={(nextIn, nextOut) =>
+                  updateHookWindow(activeDeck, nextIn, nextOut)
+                }
+              />
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT COLUMN: CUEING STANDBY DECK + MINI TELEMETRY (DESKTOP) */}
+        <div className="hidden min-h-0 flex-col justify-between border-l border-white/15 pl-6 md:flex md:w-[38%]">
+          <div className="opacity-65 transition hover:opacity-100">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="font-display text-base uppercase tracking-wider text-white/55">
+                DECK {standbyDeckState.deckId} ○ CUEING
               </span>
+              {standbyDeckState.track && (
+                <span className="font-mono text-xs text-[#C8FF00]">
+                  IN @ {formatTime(standbyDeckState.effectiveStartSec)}
+                </span>
+              )}
+            </div>
+
+            {standbyDeckState.track ? (
+              <>
+                <h2 className="line-clamp-2 font-display text-3xl uppercase leading-[0.94] text-white lg:text-4xl">
+                  {standbyDeckState.track.title}
+                </h2>
+                <p className="mt-1 truncate text-sm font-medium text-white/60">
+                  {standbyDeckState.track.artist} · {standbyDeckState.track.bpm}{" "}
+                  BPM
+                </p>
+              </>
+            ) : (
+              <p className="text-sm text-white/40">Cueing next track...</p>
             )}
-            <div className="hidden w-44 items-center gap-2 sm:flex">
-              <span className="font-mono text-[11px] text-zinc-400">A</span>
-              <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+
+            {/* Dual-Deck Volume & Crossfade Duration Strip */}
+            <div className="mt-4 space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+              <div className="flex items-center justify-between font-mono text-[11px] text-white/70">
+                <span>DECK A: {deckA.volume}%</span>
+                <span>DECK B: {deckB.volume}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                 <div
                   style={{
                     width: `${
@@ -494,108 +583,136 @@ function PartyConsoleInner() {
                         : 100
                     }%`,
                   }}
-                  className="h-full bg-gradient-to-r from-[#8B5CF6] to-[#06B6D4] transition-[width] duration-75"
+                  className="h-full bg-[#C8FF00] transition-[width] duration-75"
                 />
               </div>
-              <span className="font-mono text-[11px] text-zinc-400">B</span>
+              <div className="flex items-center justify-between pt-1">
+                <span className="font-mono text-[10px] uppercase text-white/45">
+                  Crossfade
+                </span>
+                <div className="flex gap-1 font-mono text-[11px]">
+                  {([3, 5, 8] as CrossfadeDuration[]).map((sec) => (
+                    <button
+                      key={sec}
+                      onClick={() => setCrossfadeSec(sec)}
+                      className={`rounded-md px-2 py-0.5 transition ${
+                        crossfadeSec === sec
+                          ? "bg-[#C8FF00] font-bold text-[#080808]"
+                          : "bg-white/10 text-white/70 hover:text-white"
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Dual-Deck Grid */}
-        <div className="grid gap-6 lg:grid-cols-2">
-          <DeckCard
-            deck={deckA}
-            isActive={activeDeck === "A"}
-            isCrossfading={isCrossfading}
-            audioMode={audioMode}
-            onSeek={(sec) => dualDeckEngine.seekDeck("A", sec)}
-            onToggleFullSong={() => togglePlayFullSong("A")}
-          />
-          <DeckCard
-            deck={deckB}
-            isActive={activeDeck === "B"}
-            isCrossfading={isCrossfading}
-            audioMode={audioMode}
-            onSeek={(sec) => dualDeckEngine.seekDeck("B", sec)}
-            onToggleFullSong={() => togglePlayFullSong("B")}
-          />
-        </div>
-      </main>
-
-      {/* Bottom DJ Control Dock */}
-      <div className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-4xl -translate-x-1/2">
-        <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/15 px-4 py-3 shadow-[0_12px_48px_rgba(0,0,0,0.75)]">
-          {/* Transport */}
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => dualDeckEngine.togglePlayPause()}
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-zinc-950 shadow-lg transition hover:scale-105 active:scale-95"
-              aria-label={activeDeckState.isPlaying ? "Pause" : "Play"}
-            >
-              {activeDeckState.isPlaying ? (
-                <Pause className="h-5 w-5 fill-current" />
-              ) : (
-                <Play className="h-5 w-5 fill-current" />
+          {/* Compact Next-3 Queue Peek (No Scroll) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-white/45">
+                Up Next ({queue.length})
+              </span>
+              {vetoCount > 0 && (
+                <span className="font-mono text-[11px] text-rose-400">
+                  Crowd Veto {vetoCount}/{vetoThreshold}
+                </span>
               )}
-            </button>
-
-            <button
-              onClick={() => dualDeckEngine.triggerCrossfade(undefined, true)}
-              disabled={isCrossfading}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#06B6D4] px-4 py-2.5 text-xs font-bold text-white shadow-[0_0_24px_rgba(139,92,246,0.45)] transition hover:opacity-95 disabled:opacity-50 sm:text-sm"
-            >
-              <Zap className="h-4 w-4" />
-              {isCrossfading ? "Mixing..." : "Mix Now"}
-            </button>
-
-            <button
-              onClick={() => togglePlayFullSong()}
-              className={`hidden items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition sm:inline-flex ${
-                activeDeckState.playFullSong
-                  ? "border-[#06B6D4]/50 bg-[#06B6D4]/20 text-[#06B6D4]"
-                  : "border-white/10 bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1]"
-              }`}
-            >
-              <Radio className="h-3.5 w-3.5" />
-              {activeDeckState.playFullSong ? "Full Song ON" : "Play Full Song"}
-            </button>
-          </div>
-
-          {/* Crossfade Duration + Queue Drawer */}
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 p-1 font-mono text-xs">
-              <span className="hidden px-2 text-[10px] text-zinc-500 md:inline">
-                FADE
-              </span>
-              {([3, 5, 8] as CrossfadeDuration[]).map((sec) => (
-                <button
-                  key={sec}
-                  onClick={() => setCrossfadeSec(sec)}
-                  className={`rounded-lg px-2.5 py-1 transition ${
-                    crossfadeSec === sec
-                      ? "bg-[#8B5CF6] font-bold text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  {sec}s
-                </button>
-              ))}
             </div>
-
-            <button
-              onClick={() => setQueueOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2.5 text-xs font-semibold text-white transition hover:bg-white/[0.12]"
-            >
-              <ListMusic className="h-4 w-4 text-[#06B6D4]" />
-              <span>Queue</span>
-              <span className="rounded-md bg-[#8B5CF6]/30 px-1.5 py-0.5 font-mono text-[11px] text-[#E9D5FF]">
-                {queue.length}
-              </span>
-            </button>
+            {queue.slice(0, 3).map((item, idx) => (
+              <div
+                key={item.queueItemId}
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-1.5 text-xs"
+              >
+                <span className="truncate font-medium text-white/80">
+                  {idx + 1}. {item.title}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] text-[#C8FF00]">
+                  {item.score > 0 ? `+${item.score}▲` : `${item.bpm} BPM`}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
-      </div>
+      </section>
+
+      {/* BAND 3 — AGENT TICKER & NEXT-TRACK BAR */}
+      <section className="relative z-20 my-[1.8vh] flex shrink-0 items-center gap-3 border-y-2 border-white/15 py-[1.2vh]">
+        <span className="shrink-0 font-display text-base uppercase tracking-wider text-[#C8FF00] md:text-lg">
+          AGENT
+        </span>
+
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={agentMessage}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16 }}
+              className="truncate font-display text-sm uppercase tracking-wide text-white/85 md:text-base"
+            >
+              {agentMessage}
+            </motion.p>
+          </AnimatePresence>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            onClick={() => {
+              replaceStandbyTrack();
+              setTimeout(syncRoomState, 50);
+            }}
+            className="inline-flex items-center gap-1 rounded-full border-2 border-white/25 px-2.5 py-1 font-display text-xs uppercase tracking-wider text-white/80 transition hover:border-white md:px-3"
+            title="Remove cued track"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Remove Next</span>
+          </button>
+
+          <button
+            onClick={() => setPlayNextOpen(true)}
+            className="inline-flex items-center gap-1 rounded-full border-2 border-[#C8FF00] px-2.5 py-1 font-display text-xs uppercase tracking-wider text-[#C8FF00] transition hover:bg-[#C8FF00] hover:text-[#080808] md:px-3"
+            title="Search & cue track next"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Play Next</span>
+          </button>
+
+          <button
+            onClick={() => setQueueOpen(true)}
+            className="inline-flex items-center gap-1 rounded-full border-2 border-white/25 px-2.5 py-1 font-display text-xs uppercase tracking-wider text-white/80 transition hover:border-white md:px-3"
+            title="Open live queue & local file drop"
+          >
+            <ListMusic className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Queue ({queue.length})</span>
+          </button>
+        </div>
+      </section>
+
+      {/* BAND 4 — OVERSIZED ACTION BUTTONS */}
+      <footer className="relative z-20 flex shrink-0 gap-[2vw]">
+        <button
+          onClick={() => dualDeckEngine.triggerCrossfade(undefined, true)}
+          disabled={isCrossfading}
+          className="h-[clamp(66px,11.5vh,130px)] flex-1 rounded-[22px] bg-[#C8FF00] font-display text-3xl uppercase tracking-wide text-[#080808] transition active:scale-[0.97] disabled:opacity-60 md:rounded-[28px] md:text-5xl"
+        >
+          {isCrossfading ? "MIXING..." : "SKIP"}
+        </button>
+
+        <button
+          onClick={() => togglePlayFullSong()}
+          className={`h-[clamp(66px,11.5vh,130px)] flex-1 rounded-[22px] border-4 font-display text-3xl uppercase tracking-wide transition active:scale-[0.97] md:rounded-[28px] md:text-5xl ${
+            activeDeckState.playFullSong
+              ? "border-[#C8FF00] text-[#C8FF00]"
+              : "border-white/80 text-white hover:border-white"
+          }`}
+        >
+          {activeDeckState.playFullSong ? "PLAYING FULL" : "PLAY FULL"}
+        </button>
+      </footer>
 
       {/* Modals & Overlays */}
       <QrInviteModal
@@ -611,6 +728,18 @@ function PartyConsoleInner() {
         onSyncQueueToRoom={syncRoomState}
       />
 
+      <PlayNextModal
+        open={playNextOpen}
+        onClose={() => setPlayNextOpen(false)}
+        onAfterCue={syncRoomState}
+      />
+
+      <ChangeVibeModal
+        open={changeVibeOpen}
+        onClose={() => setChangeVibeOpen(false)}
+        onApplied={syncRoomState}
+      />
+
       <OledDimOverlay
         open={oledDimMode}
         onUnlock={() => setOledDimMode(false)}
@@ -619,7 +748,7 @@ function PartyConsoleInner() {
         trackArtist={activeDeckState.track?.artist ?? ""}
         remainingSec={remainingSec}
       />
-    </div>
+    </main>
   );
 }
 
@@ -627,9 +756,8 @@ export default function PartyPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#09090B] font-mono text-sm text-zinc-400">
-          <Shuffle className="mr-2 h-4 w-4 animate-spin text-[#8B5CF6]" />
-          Booting AUMIX Dual-Deck Console...
+        <div className="flex h-dvh items-center justify-center bg-[#080808] font-display text-3xl uppercase tracking-wider text-[#C8FF00]">
+          BOOTING AUMIX...
         </div>
       }
     >

@@ -3,13 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { motion } from "framer-motion";
 import {
   ArrowDown,
   ArrowUp,
-  Disc3,
-  Flame,
-  Music2,
   Plus,
   Search,
   SkipForward,
@@ -30,16 +26,15 @@ export default function GuestRoomPage() {
 
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [tab, setTab] = useState<"queue" | "add">("queue");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [customTitle, setCustomTitle] = useState("");
   const [customYoutube, setCustomYoutube] = useState("");
-  const [guestName, setGuestName] = useState("");
   const [votedIds, setVotedIds] = useState<Record<string, "up" | "down">>({});
-  const [vetoNotice, setVetoNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [localCountdown, setLocalCountdown] = useState(0);
 
-  // Initial room fetch + guest heartbeat
   const fetchRoom = useCallback(async () => {
     try {
       const res = await fetch(
@@ -68,7 +63,6 @@ export default function GuestRoomPage() {
     return () => clearInterval(hb);
   }, [fetchRoom]);
 
-  // Real-time SSE updates from room
   useEffect(() => {
     const es = new EventSource(
       `/api/rooms/${encodeURIComponent(roomCode)}/events?guestId=${encodeURIComponent(
@@ -83,27 +77,25 @@ export default function GuestRoomPage() {
         setLocalCountdown(snapshot.hookRemainingSec ?? 0);
         setNotFound(false);
       } catch {
-        // Ignore malformed event
+        // Ignore malformed SSE
       }
     });
 
-    es.addEventListener("missing", () => {
-      setNotFound(true);
-    });
-
+    es.addEventListener("missing", () => setNotFound(true));
     return () => es.close();
   }, [roomCode, guestId]);
 
-  // Smooth 1s local countdown tick between host syncs
   useEffect(() => {
     const timer = setInterval(() => {
-      setLocalCountdown((prev) => (room?.isPlaying && prev > 0 ? prev - 1 : prev));
+      setLocalCountdown((prev) =>
+        room?.isPlaying && prev > 0 ? prev - 1 : prev
+      );
     }, 1000);
     return () => clearInterval(timer);
   }, [room?.isPlaying]);
 
-  // Catalog search
   useEffect(() => {
+    if (tab !== "add") return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -113,18 +105,18 @@ export default function GuestRoomPage() {
         );
         if (res.ok) {
           const data = await res.json();
-          setSearchResults(data.tracks.slice(0, 8));
+          setSearchResults(data.tracks.slice(0, 12));
         }
       } catch {
         // Aborted
       }
-    }, 180);
+    }, 150);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [searchQuery]);
+  }, [searchQuery, tab]);
 
   const handleVote = async (queueItemId: string, direction: "up" | "down") => {
     setVotedIds((prev) => ({ ...prev, [queueItemId]: direction }));
@@ -145,17 +137,15 @@ export default function GuestRoomPage() {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          trackId,
-          suggestedBy: guestName.trim() || "Crowd Guest",
-        }),
+        body: JSON.stringify({ trackId, suggestedBy: "Crowd Guest" }),
       }
     );
     if (res.ok) {
       const data = await res.json();
       setRoom(data.room);
-      setVetoNotice("Track added to live crowd queue!");
-      setTimeout(() => setVetoNotice(null), 2500);
+      setTab("queue");
+      setNotice("ADDED TO QUEUE");
+      setTimeout(() => setNotice(null), 2500);
     }
   };
 
@@ -170,7 +160,7 @@ export default function GuestRoomPage() {
         body: JSON.stringify({
           customTitle: customTitle.trim(),
           youtubeUrlOrId: customYoutube.trim(),
-          suggestedBy: guestName.trim() || "Crowd Guest",
+          suggestedBy: "Crowd Guest",
         }),
       }
     );
@@ -179,8 +169,9 @@ export default function GuestRoomPage() {
       setRoom(data.room);
       setCustomTitle("");
       setCustomYoutube("");
-      setVetoNotice("Custom track queued with auto-estimated drop timestamps!");
-      setTimeout(() => setVetoNotice(null), 3000);
+      setTab("queue");
+      setNotice("REQUEST QUEUED");
+      setTimeout(() => setNotice(null), 2500);
     }
   };
 
@@ -193,283 +184,249 @@ export default function GuestRoomPage() {
     if (res.ok) {
       const data = await res.json();
       setRoom(data.snapshot);
-      if (data.triggered) {
-        setVetoNotice("Majority Veto (>50%) reached! Skipping track now...");
-      } else {
-        setVetoNotice(
-          `Veto recorded (${data.snapshot.vetoCount}/${data.snapshot.vetoThreshold} needed in 15s)`
-        );
-      }
-      setTimeout(() => setVetoNotice(null), 3500);
+      setNotice(
+        data.triggered
+          ? "MAJORITY VETO PASSED — SKIPPING!"
+          : `VETO ${data.snapshot.vetoCount}/${data.snapshot.vetoThreshold}`
+      );
+      setTimeout(() => setNotice(null), 3000);
     }
   };
 
   const vetoPct = useMemo(() => {
     if (!room) return 0;
-    return Math.min(100, Math.round((room.vetoCount / room.vetoThreshold) * 100));
+    return Math.min(
+      100,
+      Math.round((room.vetoCount / room.vetoThreshold) * 100)
+    );
   }, [room]);
 
   if (notFound) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#09090B] px-6 text-center">
-        <Disc3 className="mb-4 h-12 w-12 text-[#8B5CF6]" />
-        <h1 className="text-2xl font-bold text-white">
-          Room {roomCode} isn’t live yet
+      <main className="flex h-dvh flex-col items-center justify-center overflow-hidden bg-[#080808] px-6 text-center">
+        <span className="font-display text-4xl text-[#C8FF00]">AUMIX</span>
+        <h1 className="mt-4 font-display text-3xl uppercase text-white">
+          Room {roomCode} Isn&apos;t Live Yet
         </h1>
-        <p className="mt-2 max-w-sm text-sm text-zinc-400">
-          Ask your party host to share their active AUMIX QR code, or launch a
-          new party room yourself.
+        <p className="mt-2 max-w-xs text-sm text-white/60">
+          Scan your host&apos;s active QR code or launch a fresh party set.
         </p>
         <Link
           href="/"
-          className="mt-6 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#06B6D4] px-5 py-2.5 text-sm font-bold text-white"
+          className="mt-6 rounded-full bg-[#C8FF00] px-6 py-3 font-display text-lg uppercase text-[#080808]"
         >
-          Go to AUMIX Home
+          Go To AUMIX →
         </Link>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#09090B] pb-16">
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-club-radial" />
-
-      {/* Mobile Top Header */}
-      <header className="sticky top-0 z-20 border-b border-white/[0.08] bg-[#09090B]/90 px-4 py-3 backdrop-blur-md">
-        <div className="mx-auto flex max-w-lg items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Disc3 className="h-5 w-5 text-[#8B5CF6]" />
-            <span className="font-extrabold text-white">AUMIX</span>
-            <span className="rounded-full bg-[#8B5CF6]/20 px-2.5 py-0.5 font-mono text-xs font-bold text-[#C4B5FD]">
-              {roomCode}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-xs text-zinc-300">
-            <Users className="h-3.5 w-3.5 text-[#06B6D4]" />
-            {room?.activeGuests ?? 1} live
-          </div>
+    <main className="mx-auto flex h-dvh max-w-lg flex-col overflow-hidden bg-[#080808] px-4 py-4">
+      {/* Header */}
+      <header className="flex shrink-0 items-center justify-between pb-3">
+        <div className="flex items-center gap-2.5">
+          <span className="font-display text-2xl uppercase text-[#C8FF00]">
+            AUMIX
+          </span>
+          <span className="rounded-full border border-[#C8FF00]/50 px-2.5 py-0.5 font-mono text-xs font-bold text-[#C8FF00]">
+            {roomCode}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 rounded-full border border-white/20 px-3 py-1 font-mono text-xs text-white/80">
+          <Users className="h-3.5 w-3.5 text-[#C8FF00]" />
+          {room?.activeGuests ?? 1} LIVE
         </div>
       </header>
 
-      <main className="mx-auto max-w-lg space-y-5 px-4 pt-5">
-        {vetoNotice && (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="rounded-2xl border border-[#06B6D4]/40 bg-[#06B6D4]/15 px-4 py-2.5 text-center text-xs font-semibold text-[#67E8F9]"
-          >
-            {vetoNotice}
-          </motion.div>
-        )}
+      {/* Now Playing Compact Hero */}
+      <section className="shrink-0 rounded-3xl border-2 border-white/20 bg-white/[0.03] p-4">
+        <div className="flex items-center justify-between font-mono text-[11px]">
+          <span className="inline-flex items-center gap-1.5 font-bold text-[#C8FF00]">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-[#C8FF00]" />
+            LIVE NOW
+          </span>
+          <span className="tabular-nums text-white/70">
+            MIX IN {formatTime(localCountdown)}
+          </span>
+        </div>
 
-        {/* Now Playing + Live Hook Countdown + Crowd Veto */}
-        <section className="glass-card rounded-3xl p-5 glow-violet">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F59E0B]/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#F59E0B]">
-              <Flame className="h-3 w-3" />
-              NOW PLAYING
-            </span>
-            <span className="font-mono text-xs text-[#06B6D4]">
-              Mix in {formatTime(localCountdown)}
-            </span>
-          </div>
-
-          {room?.activeTrack ? (
-            <div className="flex items-center gap-3.5">
-              <img
-                src={`https://i.ytimg.com/vi/${room.activeTrack.youtubeId}/hqdefault.jpg`}
-                alt={room.activeTrack.title}
-                className="h-16 w-16 rounded-xl border border-white/10 object-cover"
-              />
-              <div className="min-w-0 flex-1">
-                <h1 className="truncate text-lg font-bold text-white">
-                  {room.activeTrack.title}
-                </h1>
-                <p className="truncate text-sm text-zinc-400">
-                  {room.activeTrack.artist}
-                </p>
-                <div className="mt-1 flex items-center gap-2 font-mono text-[11px] text-zinc-400">
-                  <span>{room.activeTrack.bpm} BPM</span>
-                  <span>•</span>
-                  <span>Energy {room.activeTrack.energy}%</span>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <p className="text-sm text-zinc-400">Syncing with DJ Console...</p>
-          )}
-
-          {/* Crowd Veto / Skip Button */}
-          <div className="mt-4 space-y-2 border-t border-white/[0.08] pt-4">
-            <button
-              onClick={handleVeto}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/15 py-3 text-sm font-bold text-rose-200 transition active:scale-[0.98] hover:bg-rose-500/25"
-            >
-              <SkipForward className="h-4 w-4" />
-              Veto / Skip Song ({room?.vetoCount ?? 0}/{room?.vetoThreshold ?? 1})
-            </button>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-              <div
-                style={{ width: `${vetoPct}%` }}
-                className="h-full bg-rose-500 transition-all"
-              />
-            </div>
-            <p className="text-center text-[11px] text-zinc-500">
-              If &gt;50% of guests tap Veto within 15s, AUMIX crossfades
-              immediately.
+        {room?.activeTrack ? (
+          <div className="mt-2">
+            <h1 className="line-clamp-2 font-display text-3xl uppercase leading-[0.92] text-white">
+              {room.activeTrack.title}
+            </h1>
+            <p className="mt-1 truncate text-xs font-medium text-white/65">
+              {room.activeTrack.artist} · {room.activeTrack.bpm} BPM
             </p>
           </div>
-        </section>
+        ) : (
+          <p className="mt-2 text-sm text-white/50">Syncing DJ deck...</p>
+        )}
 
-        {/* Upvote / Downvote Upcoming Queue */}
-        <section className="glass-card rounded-3xl p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-base font-bold text-white">
-              <Music2 className="h-4 w-4 text-[#06B6D4]" />
-              Vote Next Drops ({room?.queue.length ?? 0})
-            </h2>
-            <span className="font-mono text-[11px] text-zinc-400">
-              LIVE SORTED
-            </span>
-          </div>
+        <div className="mt-3 flex items-center gap-2">
+          <button
+            onClick={handleVeto}
+            className="flex flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-rose-500/60 bg-rose-500/15 py-2.5 font-display text-base uppercase tracking-wider text-rose-200 active:scale-[0.98]"
+          >
+            <SkipForward className="h-4 w-4" />
+            Veto / Skip ({room?.vetoCount ?? 0}/{room?.vetoThreshold ?? 1})
+          </button>
+        </div>
+        <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            style={{ width: `${vetoPct}%` }}
+            className="h-full bg-rose-500 transition-all"
+          />
+        </div>
+      </section>
 
-          <div className="space-y-2.5">
-            {(room?.queue ?? []).slice(0, 12).map((item, idx) => {
+      {/* Tab Switcher: Vote Queue vs Suggest Song */}
+      <div className="my-3 flex shrink-0 items-center justify-between gap-2">
+        <div className="flex flex-1 gap-2">
+          <button
+            onClick={() => setTab("queue")}
+            className={`flex-1 rounded-full border-2 py-2 font-display text-sm uppercase tracking-wider transition ${
+              tab === "queue"
+                ? "border-[#C8FF00] bg-[#C8FF00] text-[#080808]"
+                : "border-white/20 text-white/75"
+            }`}
+          >
+            Vote Queue ({room?.queue.length ?? 0})
+          </button>
+          <button
+            onClick={() => setTab("add")}
+            className={`flex-1 rounded-full border-2 py-2 font-display text-sm uppercase tracking-wider transition ${
+              tab === "add"
+                ? "border-[#C8FF00] bg-[#C8FF00] text-[#080808]"
+                : "border-white/20 text-white/75"
+            }`}
+          >
+            + Suggest Song
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="mb-2 shrink-0 rounded-xl bg-[#C8FF00] px-3 py-1.5 text-center font-display text-xs uppercase tracking-wider text-[#080808]">
+          {notice}
+        </div>
+      )}
+
+      {/* Inner Scroll Container (Outer viewport stays 100dvh no-scroll) */}
+      <section className="modal-scroll min-h-0 flex-1 overflow-y-auto pr-1">
+        {tab === "queue" ? (
+          <div className="space-y-2">
+            {(room?.queue ?? []).slice(0, 20).map((item, idx) => {
               const voted = votedIds[item.queueItemId];
               return (
                 <div
                   key={item.queueItemId}
-                  className="flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3"
+                  className="flex items-center gap-3 rounded-2xl border border-white/15 bg-white/[0.03] px-3.5 py-2.5"
                 >
-                  <span className="w-5 text-center font-mono text-xs text-zinc-500">
+                  <span className="w-5 font-mono text-xs text-white/40">
                     {idx + 1}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-white">
+                    <p className="truncate font-display text-lg uppercase tracking-wide text-white">
                       {item.title}
                     </p>
-                    <p className="truncate text-xs text-zinc-400">
-                      {item.artist} •{" "}
-                      <span className="font-mono text-[#06B6D4]">
-                        {item.bpm} BPM
-                      </span>
+                    <p className="truncate text-xs text-white/60">
+                      {item.artist} · {item.bpm} BPM
                     </p>
                   </div>
-
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <button
                       onClick={() => handleVote(item.queueItemId, "up")}
-                      aria-label="Upvote track"
-                      className={`rounded-xl p-2 transition ${
+                      className={`rounded-xl p-2 ${
                         voted === "up"
-                          ? "bg-emerald-500/25 text-emerald-300"
-                          : "bg-white/[0.05] text-zinc-300 hover:bg-white/[0.12]"
+                          ? "bg-[#C8FF00] text-[#080808]"
+                          : "bg-white/10 text-white"
                       }`}
                     >
-                      <ArrowUp className="h-4 w-4" />
+                      <ArrowUp className="h-3.5 w-3.5" />
                     </button>
-                    <span className="min-w-[24px] text-center font-mono text-xs font-bold text-white">
-                      {item.score > 0 ? `+${item.score}` : item.score}
+                    <span className="min-w-[20px] text-center font-mono text-xs font-bold text-[#C8FF00]">
+                      {item.score}
                     </span>
                     <button
                       onClick={() => handleVote(item.queueItemId, "down")}
-                      aria-label="Downvote track"
-                      className={`rounded-xl p-2 transition ${
+                      className={`rounded-xl p-2 ${
                         voted === "down"
-                          ? "bg-rose-500/25 text-rose-300"
-                          : "bg-white/[0.05] text-zinc-400 hover:bg-white/[0.12]"
+                          ? "bg-rose-500 text-white"
+                          : "bg-white/10 text-white/70"
                       }`}
                     >
-                      <ArrowDown className="h-4 w-4" />
+                      <ArrowDown className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
               );
             })}
           </div>
-        </section>
+        ) : (
+          <div className="space-y-3">
+            <div className="relative">
+              <Search className="absolute left-3.5 top-3 h-4 w-4 text-[#C8FF00]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search catalog..."
+                className="w-full rounded-2xl border-2 border-[#C8FF00] bg-black py-2.5 pl-10 pr-3 text-sm text-white outline-none"
+              />
+            </div>
 
-        {/* Search & Suggest a Track */}
-        <section className="glass-card rounded-3xl p-5 space-y-4">
-          <h2 className="text-base font-bold text-white">
-            Suggest a Song to Queue
-          </h2>
-
-          <input
-            type="text"
-            value={guestName}
-            onChange={(e) => setGuestName(e.target.value)}
-            placeholder="Your name (optional, e.g. Priya)"
-            className="w-full rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-xs text-white outline-none focus:border-[#8B5CF6]"
-          />
-
-          <div className="relative">
-            <Search className="absolute left-3.5 top-3 h-4 w-4 text-zinc-500" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search party catalog (e.g. Kala Chashma, Fisher, Drake)..."
-              className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 pl-10 pr-3.5 text-sm text-white outline-none focus:border-[#06B6D4]"
-            />
-          </div>
-
-          <div className="max-h-56 space-y-2 overflow-y-auto">
-            {searchResults.map((track) => (
-              <div
-                key={track.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-white">
-                    {track.title}
-                  </p>
-                  <p className="truncate text-[11px] text-zinc-400">
-                    {track.artist} • {track.bpm} BPM
-                  </p>
-                </div>
+            <div className="space-y-1.5">
+              {searchResults.map((track) => (
                 <button
+                  key={track.id}
                   onClick={() => handleSuggestCatalogTrack(track.id)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#8B5CF6]/25 px-2.5 py-1.5 text-xs font-semibold text-[#E9D5FF] hover:bg-[#8B5CF6]/40"
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-3 py-2 text-left hover:border-[#C8FF00]"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add
+                  <div className="min-w-0">
+                    <p className="truncate font-display text-base uppercase text-white">
+                      {track.title}
+                    </p>
+                    <p className="truncate text-[11px] text-white/60">
+                      {track.artist}
+                    </p>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#C8FF00] px-2.5 py-1 font-display text-xs uppercase text-[#080808]">
+                    <Plus className="h-3 w-3" /> Add
+                  </span>
                 </button>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
 
-          {/* Custom Song / YouTube Request */}
-          <form
-            onSubmit={handleSuggestCustom}
-            className="space-y-2.5 border-t border-white/[0.08] pt-4"
-          >
-            <p className="text-xs font-semibold text-zinc-400">
-              Not in catalog? Paste a song title or YouTube link:
-            </p>
-            <input
-              type="text"
-              value={customTitle}
-              onChange={(e) => setCustomTitle(e.target.value)}
-              placeholder="Song title & artist"
-              className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-[#8B5CF6]"
-            />
-            <input
-              type="text"
-              value={customYoutube}
-              onChange={(e) => setCustomYoutube(e.target.value)}
-              placeholder="YouTube URL or Video ID (optional)"
-              className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#06B6D4]"
-            />
-            <button
-              type="submit"
-              className="w-full rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#06B6D4] py-2.5 text-xs font-bold text-white"
+            <form
+              onSubmit={handleSuggestCustom}
+              className="space-y-2 border-t border-white/15 pt-3"
             >
-              Add Request with Auto-Hook Detection
-            </button>
-          </form>
-        </section>
-      </main>
-    </div>
+              <input
+                type="text"
+                value={customTitle}
+                onChange={(e) => setCustomTitle(e.target.value)}
+                placeholder="Or enter custom song title"
+                className="w-full rounded-xl border border-white/20 bg-black px-3 py-2 text-xs text-white outline-none focus:border-[#C8FF00]"
+              />
+              <input
+                type="text"
+                value={customYoutube}
+                onChange={(e) => setCustomYoutube(e.target.value)}
+                placeholder="YouTube link / ID (optional)"
+                className="w-full rounded-xl border border-white/20 bg-black px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#C8FF00]"
+              />
+              <button
+                type="submit"
+                className="w-full rounded-2xl bg-[#C8FF00] py-2.5 font-display text-base uppercase text-[#080808]"
+              >
+                Queue Custom Song →
+              </button>
+            </form>
+          </div>
+        )}
+      </section>
+    </main>
   );
 }

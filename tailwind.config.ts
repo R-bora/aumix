@@ -9,8 +9,11 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        obsidian: "#09090B",
+        ink: "#080808",
+        obsidian: "#080808",
         deck: "#121216",
+        lime: "#C8FF00",
+        "lime-muted": "#4A5A12",
         violet: {
           electric: "#8B5CF6",
         },
@@ -22,20 +25,17 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ["var(--font-jakarta)", "Inter", "system-ui", "sans-serif"],
+        display: ["var(--font-anton)", "Impact", "Arial Narrow", "sans-serif"],
+        sans: ["var(--font-inter)", "system-ui", "sans-serif"],
         mono: ["var(--font-jetbrains)", "JetBrains Mono", "monospace"],
       },
-      backgroundImage: {
-        "club-radial":
-          "radial-gradient(circle at 20% 0%, rgba(139, 92, 246, 0.16), transparent 45%), radial-gradient(circle at 80% 10%, rgba(6, 182, 212, 0.12), transparent 40%)",
-      },
       animation: {
-        "pulse-glow": "pulseGlow 2.4s ease-in-out infinite",
+        "pulse-glow": "pulseGlow 4s ease-in-out infinite",
       },
       keyframes: {
         pulseGlow: {
-          "0%, 100%": { opacity: "0.75", transform: "scale(1)" },
-          "50%": { opacity: "1", transform: "scale(1.03)" },
+          "0%, 100%": { opacity: "0.7", transform: "scale(1)" },
+          "50%": { opacity: "1", transform: "scale(1.06)" },
         },
       },
     },
