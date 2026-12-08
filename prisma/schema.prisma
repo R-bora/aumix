@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Track {
+  id              String          @id @default(cuid())
+  title           String
+  artist          String
+  youtubeId       String          @unique
+  bpm             Int
+  energy          Int             @default(80)
+  vibeTags        String[]
+  hookStartSec    Int
+  hookEndSec      Int
+  fullDurationSec Int
+  brokenCount     Int             @default(0)
+  isBroken        Boolean         @default(false)
+  feedbackCount   Int             @default(0)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  feedbacks       TrackFeedback[]
+  queueItems      RoomQueueItem[]
+}
+
+model TrackFeedback {
+  id           String   @id @default(cuid())
+  trackId      String
+  action       String
+  timestampSec Float
+  deltaSec     Float    @default(0)
+  createdAt    DateTime @default(now())
+  track        Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+}
+
+model PartyRoom {
+  id              String          @id @default(cuid())
+  code            String          @unique
+  vibe            String
+  energyCurve     String
+  hookIntensity   String
+  crossfadeSec    Int             @default(5)
+  activeTrackId   String?
+  hookRemaining   Int             @default(0)
+  isPlaying       Boolean         @default(true)
+  activeGuests    Int             @default(1)
+  vetoVoters      String[]        @default([])
+  vetoWindowStart DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  queue           RoomQueueItem[]
+}
+
+model RoomQueueItem {
+  id          String    @id @default(cuid())
+  roomId      String
+  trackId     String
+  orderIndex  Int
+  upvotes     Int       @default(0)
+  downvotes   Int       @default(0)
+  suggestedBy String?
+  played      Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  room        PartyRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  track       Track     @relation(fields: [trackId], references: [id], onDelete: Cascade)
+}
+
+model SavedPartySet {
+  id            String   @id @default(cuid())
+  userEmail     String
+  name          String
+  vibe          String
+  energyCurve   String
+  hookIntensity String
+  trackIds      String[]
+  createdAt     DateTime @default(now())
+}
