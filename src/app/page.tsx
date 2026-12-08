@@ -12,7 +12,7 @@ export default function LandingPage() {
   const router = useRouter();
   const { userSession, initPartySession, catalog } = useAumixStore();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [joinCode, setJoinCode] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
   const [startingFast, setStartingFast] = useState(false);
@@ -25,7 +25,10 @@ export default function LandingPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          vibe: "bollywood-punjabi",
+          languages: ["hindi", "punjabi"],
+          moods: ["dance"],
+          era: "mix",
+          artists: [],
           energyCurve: "warmup-peak",
           hookIntensity: "fast-45",
           crossfadeSec: 5,
@@ -34,7 +37,11 @@ export default function LandingPage() {
       if (res.ok) {
         const data = await res.json();
         initPartySession({
-          vibe: "bollywood-punjabi",
+          vibe: "dance",
+          languages: ["hindi", "punjabi"],
+          moods: ["dance"],
+          era: "mix",
+          artists: [],
           energyCurve: "warmup-peak",
           hookIntensity: "fast-45",
           roomCode: data.room.code,
@@ -50,7 +57,11 @@ export default function LandingPage() {
     }
     const code = `AMX-${Math.floor(10 + Math.random() * 89)}`;
     initPartySession({
-      vibe: "bollywood-punjabi",
+      vibe: "dance",
+      languages: ["hindi", "punjabi"],
+      moods: ["dance"],
+      era: "mix",
+      artists: [],
       energyCurve: "warmup-peak",
       hookIntensity: "fast-45",
       roomCode: code,
@@ -107,7 +118,7 @@ export default function LandingPage() {
             AUMIX
           </span>
           <span className="rounded-full border border-white/20 px-2.5 py-0.5 font-mono text-xs text-white/60">
-            {step} / 3
+            {step} / 4
           </span>
         </div>
 

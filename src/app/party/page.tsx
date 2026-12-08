@@ -11,6 +11,7 @@ import {
   Plus,
   QrCode,
   Shield,
+  Shuffle,
   Sliders,
   Users,
   X,
@@ -40,6 +41,10 @@ function PartyConsoleInner() {
     isCrossfading,
     crossfadeProgress,
     vibe,
+    languages,
+    moods,
+    era,
+    artists,
     energyCurve,
     hookIntensity,
     queue,
@@ -56,6 +61,7 @@ function PartyConsoleInner() {
     togglePlayFullSong,
     updateHookWindow,
     replaceStandbyTrack,
+    reshuffleQueue,
     setQueue,
     updateRoomTelemetry,
     setWakeLockStatus,
@@ -87,6 +93,10 @@ function PartyConsoleInner() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             vibe,
+            languages,
+            moods,
+            era,
+            artists,
             energyCurve,
             hookIntensity,
             crossfadeSec,
@@ -106,6 +116,10 @@ function PartyConsoleInner() {
           const data = await res.json();
           initPartySession({
             vibe: data.room.vibe,
+            languages: data.room.languages,
+            moods: data.room.moods,
+            era: data.room.era,
+            artists: data.room.artists,
             energyCurve: data.room.energyCurve,
             hookIntensity: data.room.hookIntensity,
             roomCode: data.room.code,
@@ -147,6 +161,10 @@ function PartyConsoleInner() {
     deckA.track,
     roomCode,
     vibe,
+    languages,
+    moods,
+    era,
+    artists,
     energyCurve,
     hookIntensity,
     crossfadeSec,
@@ -364,13 +382,9 @@ function PartyConsoleInner() {
             onClick={() => setChangeVibeOpen(true)}
             className="hidden items-center gap-2 rounded-full border-2 border-white/20 bg-white/[0.03] px-3.5 py-1 text-xs font-semibold uppercase tracking-wide text-white/75 transition hover:border-white/50 lg:inline-flex"
           >
-            <span className="max-w-[260px] truncate">
-              {vibe.replace("-", " ")} · {energyCurve.replace("-", " ")} ·{" "}
-              {hookIntensity === "fast-45"
-                ? "45S"
-                : hookIntensity === "balanced-75"
-                ? "75S"
-                : "FULL"}
+            <span className="max-w-[300px] truncate">
+              {languages.join("+")} · {moods.join("+")} · {era}
+              {artists.length > 0 ? ` · ${artists.join(", ")}` : ""}
             </span>
             <span className="font-display text-xs text-[#C8FF00]">CHANGE</span>
           </button>
@@ -679,6 +693,20 @@ function PartyConsoleInner() {
           >
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Play Next</span>
+          </button>
+
+          <button
+            onClick={() => {
+              reshuffleQueue();
+              setStatusBanner("SET RESHUFFLED WITHIN ACTIVE FILTERS");
+              setTimeout(() => setStatusBanner(null), 2500);
+              setTimeout(syncRoomState, 60);
+            }}
+            className="inline-flex items-center gap-1 rounded-full border-2 border-white/25 px-2.5 py-1 font-display text-xs uppercase tracking-wider text-white/80 transition hover:border-[#C8FF00] hover:text-[#C8FF00] md:px-3"
+            title="Shuffle upcoming tracks within current Language/Mood/Era"
+          >
+            <Shuffle className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Shuffle</span>
           </button>
 
           <button

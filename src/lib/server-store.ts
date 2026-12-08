@@ -5,7 +5,10 @@ import { generateCuratedSet } from "@/lib/set-generator";
 import {
   CrossfadeDuration,
   EnergyCurveId,
+  EraId,
   HookIntensityId,
+  LanguageId,
+  MoodId,
   QueueTrack,
   RoomSnapshot,
   SavedPartySetRecord,
@@ -16,6 +19,10 @@ import {
 interface InternalRoom {
   code: string;
   vibe: VibeId;
+  languages: LanguageId[];
+  moods: MoodId[];
+  era: EraId;
+  artists: string[];
   energyCurve: EnergyCurveId;
   hookIntensity: HookIntensityId;
   crossfadeSec: CrossfadeDuration;
@@ -241,6 +248,10 @@ export function toRoomSnapshot(room: InternalRoom): RoomSnapshot {
   return {
     code: room.code,
     vibe: room.vibe,
+    languages: room.languages,
+    moods: room.moods,
+    era: room.era,
+    artists: room.artists,
     energyCurve: room.energyCurve,
     hookIntensity: room.hookIntensity,
     crossfadeSec: room.crossfadeSec,
@@ -274,7 +285,11 @@ function broadcastRoom(code: string, room: InternalRoom) {
 }
 
 export function createRoom(params: {
-  vibe: VibeId;
+  vibe?: VibeId;
+  languages?: LanguageId[];
+  moods?: MoodId[];
+  era?: EraId;
+  artists?: string[];
   energyCurve: EnergyCurveId;
   hookIntensity: HookIntensityId;
   crossfadeSec?: CrossfadeDuration;
@@ -287,9 +302,24 @@ export function createRoom(params: {
       ? requested
       : generateRoomCode(state);
 
+  const languages: LanguageId[] =
+    params.languages && params.languages.length > 0 ? params.languages : ["hindi"];
+  const moods: MoodId[] =
+    params.moods && params.moods.length > 0 ? params.moods : ["dance"];
+  const era: EraId = params.era ?? "mix";
+  const artists: string[] = params.artists ?? [];
+  const vibe: VibeId = params.vibe ?? moods[0] ?? "bollywood-punjabi";
+
   const curated = generateCuratedSet(
     getAllTracks(),
-    params.vibe,
+    {
+      languages,
+      moods,
+      era,
+      artists,
+      energyCurve: params.energyCurve,
+      hookIntensity: params.hookIntensity,
+    },
     params.energyCurve,
     params.hookIntensity,
     25
@@ -298,7 +328,11 @@ export function createRoom(params: {
 
   const room: InternalRoom = {
     code,
-    vibe: params.vibe,
+    vibe,
+    languages,
+    moods,
+    era,
+    artists,
     energyCurve: params.energyCurve,
     hookIntensity: params.hookIntensity,
     crossfadeSec: params.crossfadeSec ?? 5,
@@ -356,6 +390,10 @@ export function syncHostRoomState(
     crossfadeSec?: CrossfadeDuration;
     queue?: QueueTrack[];
     vibe?: VibeId;
+    languages?: LanguageId[];
+    moods?: MoodId[];
+    era?: EraId;
+    artists?: string[];
     energyCurve?: EnergyCurveId;
     hookIntensity?: HookIntensityId;
   }
@@ -368,6 +406,10 @@ export function syncHostRoomState(
     room = {
       code: normalized,
       vibe: payload.vibe ?? "bollywood-punjabi",
+      languages: payload.languages ?? ["hindi"],
+      moods: payload.moods ?? ["dance"],
+      era: payload.era ?? "mix",
+      artists: payload.artists ?? [],
       energyCurve: payload.energyCurve ?? "warmup-peak",
       hookIntensity: payload.hookIntensity ?? "fast-45",
       crossfadeSec: payload.crossfadeSec ?? 5,
@@ -403,6 +445,10 @@ export function syncHostRoomState(
       room.queue = payload.queue;
     }
     if (payload.vibe) room.vibe = payload.vibe;
+    if (payload.languages) room.languages = payload.languages;
+    if (payload.moods) room.moods = payload.moods;
+    if (payload.era) room.era = payload.era;
+    if (payload.artists) room.artists = payload.artists;
     if (payload.energyCurve) room.energyCurve = payload.energyCurve;
     if (payload.hookIntensity) room.hookIntensity = payload.hookIntensity;
     room.updatedAt = Date.now();
@@ -499,6 +545,13 @@ export function suggestTrackToRoom(
       youtubeId: parsedYt ?? "k4yXQkG2s1E",
       bpm: 124,
       energy: 88,
+      language:
+        room.languages[0] && room.languages[0] !== "all"
+          ? room.languages[0]
+          : "hindi",
+      moods: room.moods.length > 0 ? room.moods : ["dance"],
+      era: room.era === "old" ? "old" : "trending",
+      year: 2024,
       vibeTags: [room.vibe],
       hookStartSec: estHookStart,
       hookEndSec: estHookEnd,

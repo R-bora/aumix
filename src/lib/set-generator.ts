@@ -1,81 +1,162 @@
 import {
   EnergyCurveId,
+  EraId,
   HookIntensityId,
+  LanguageId,
+  MoodId,
+  PartyPreferences,
   Track,
   VibeId,
 } from "@/types/aumix";
 
+export function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 /**
- * Generates a curated 25-track party set ordered by compatible energy and BPM flow.
+ * Filters tracks strictly by Language, Mood, Era, and optional Artist(s)
+ * so the language/mood never drifts mid-party, and shuffles them every launch.
+ */
+export function filterMatchingTracks(
+  catalog: Track[],
+  prefs: Partial<PartyPreferences> & { vibe?: VibeId }
+): Track[] {
+  const usable = catalog.filter((t) => !t.isBroken);
+  const languages = prefs.languages ?? [];
+  const moods = prefs.moods ?? [];
+  const era: EraId = prefs.era ?? "mix";
+  const artists = (prefs.artists ?? [])
+    .map((a) => a.trim().toLowerCase())
+    .filter(Boolean);
+
+  // 1. Strict Language match (unless "all" or empty)
+  const useAllLang = languages.length === 0 || languages.includes("all");
+  const langMatched = useAllLang
+    ? usable
+    : usable.filter((t) =>
+        languages.includes(t.language as LanguageId)
+      );
+
+  // 2. Strict Mood match (supports MoodId or legacy VibeId mapping)
+  const moodMatched =
+    moods.length > 0
+      ? langMatched.filter((t) => t.moods.some((m) => moods.includes(m)))
+      : prefs.vibe
+      ? langMatched.filter(
+          (t) =>
+            t.vibeTags.includes(prefs.vibe!) ||
+            t.moods.includes(prefs.vibe as MoodId)
+        )
+      : langMatched;
+
+  // Never fall back outside selected language/mood if any matches exist
+  const basePool = moodMatched.length > 0 ? moodMatched : langMatched;
+
+  // 3. Strict Era match ("old" vs "trending", or "mix")
+  const eraMatched =
+    era === "mix" ? basePool : basePool.filter((t) => t.era === era);
+  const eraPool = eraMatched.length > 0 ? eraMatched : basePool;
+
+  // 4. Artist match if user selected or typed artist name(s)
+  if (artists.length > 0) {
+    const artistMatched = eraPool.filter((t) => {
+      const lower = t.artist.toLowerCase();
+      return artists.some((a) => lower.includes(a));
+    });
+    if (artistMatched.length > 0) {
+      return artistMatched;
+    }
+    // Check across all eras within the same strict language+mood if era was too narrow
+    const artistAcrossEras = basePool.filter((t) => {
+      const lower = t.artist.toLowerCase();
+      return artists.some((a) => lower.includes(a));
+    });
+    if (artistAcrossEras.length > 0) {
+      return artistAcrossEras;
+    }
+  }
+
+  return eraPool;
+}
+
+/**
+ * Generates a shuffled, BPM-compatible party set strictly matching user preferences.
  */
 export function generateCuratedSet(
   catalog: Track[],
-  vibe: VibeId,
-  energyCurve: EnergyCurveId,
-  hookIntensity: HookIntensityId,
+  prefsOrVibe: Partial<PartyPreferences> | VibeId,
+  energyCurveArg?: EnergyCurveId,
+  hookIntensityArg?: HookIntensityId,
   targetCount = 25
 ): Track[] {
-  const usable = catalog.filter((t) => !t.isBroken);
-  const primary = usable.filter((t) => t.vibeTags.includes(vibe));
-  const secondary = usable.filter((t) => !t.vibeTags.includes(vibe));
+  const prefs: PartyPreferences =
+    typeof prefsOrVibe === "string"
+      ? {
+          languages: ["all"],
+          moods: [],
+          era: "mix",
+          artists: [],
+          energyCurve: energyCurveArg ?? "warmup-peak",
+          hookIntensity: hookIntensityArg ?? "fast-45",
+        }
+      : {
+          languages: prefsOrVibe.languages ?? ["all"],
+          moods: prefsOrVibe.moods ?? [],
+          era: prefsOrVibe.era ?? "mix",
+          artists: prefsOrVibe.artists ?? [],
+          energyCurve: prefsOrVibe.energyCurve ?? energyCurveArg ?? "warmup-peak",
+          hookIntensity:
+            prefsOrVibe.hookIntensity ?? hookIntensityArg ?? "fast-45",
+        };
 
-  // Prioritize primary vibe tracks, then blend compatible energy/BPM tracks to reach 25
-  const scoreTrack = (t: Track, isPrimary: boolean) => {
-    let score = isPrimary ? 100 : 20;
-    if (energyCurve === "nonstop-peak") {
-      score += t.energy * 0.8 + t.bpm * 0.1;
-    } else if (energyCurve === "chill-groove") {
-      score += (100 - Math.abs(t.energy - 76)) * 0.8;
-    } else {
-      score += t.energy * 0.5;
-    }
-    return score;
-  };
+  const legacyVibe =
+    typeof prefsOrVibe === "string" ? prefsOrVibe : undefined;
 
-  const rankedPrimary = [...primary].sort(
-    (a, b) => scoreTrack(b, true) - scoreTrack(a, true)
-  );
-  const rankedSecondary = [...secondary].sort(
-    (a, b) => scoreTrack(b, false) - scoreTrack(a, false)
-  );
+  const strictPool = filterMatchingTracks(catalog, {
+    ...prefs,
+    vibe: legacyVibe,
+  });
 
-  const combined = [...rankedPrimary, ...rankedSecondary].slice(0, targetCount);
+  // Always shuffle first so every party launch generates a fresh sequence
+  const shuffled = shuffleArray(strictPool);
 
-  // Order tracks according to the chosen Energy Curve & smooth BPM progression
+  // If strict pool is smaller than targetCount, do NOT dilute with other languages/moods!
+  const selected = shuffled.slice(0, targetCount);
+
   let ordered: Track[];
-  if (energyCurve === "warmup-peak") {
-    // Rising energy ramp: lower energy/BPM first -> peak bangers at climax -> high sustain
-    ordered = [...combined].sort((a, b) => {
-      const aPrimary = a.vibeTags.includes(vibe) ? 0 : 8;
-      const bPrimary = b.vibeTags.includes(vibe) ? 0 : 8;
-      return a.energy + aPrimary - (b.energy + bPrimary);
-    });
-    // Ensure first track is still from the selected primary vibe
-    const firstPrimaryIdx = ordered.findIndex((t) => t.vibeTags.includes(vibe));
-    if (firstPrimaryIdx > 0) {
-      const [first] = ordered.splice(firstPrimaryIdx, 1);
-      ordered.unshift(first);
-    }
-  } else if (energyCurve === "nonstop-peak") {
-    // Highest energy first, interleave by BPM proximity for seamless transitions
-    const sorted = [...combined].sort((a, b) => b.energy - a.energy);
-    ordered = orderByBpmFlow(sorted);
-  } else {
-    // Chill & Groove: moderate energy, smooth BPM wave
-    const sorted = [...combined].sort(
-      (a, b) => Math.abs(a.energy - 78) - Math.abs(b.energy - 78)
+  if (prefs.energyCurve === "warmup-peak") {
+    // Rising energy with randomized +-8 jitter so songs still shuffle across launches
+    ordered = [...selected].sort(
+      (a, b) =>
+        a.energy + (Math.random() * 16 - 8) - (b.energy + (Math.random() * 16 - 8))
     );
-    ordered = orderByBpmFlow(sorted);
+  } else if (prefs.energyCurve === "nonstop-peak") {
+    const highEnergy = [...selected].sort(
+      (a, b) =>
+        b.energy + (Math.random() * 14 - 7) - (a.energy + (Math.random() * 14 - 7))
+    );
+    ordered = orderByBpmFlow(highEnergy);
+  } else {
+    // Chill & Groove: pure shuffled flow smoothed by BPM proximity
+    ordered = orderByBpmFlow(selected);
   }
 
-  // Apply Hook Intensity window scaling without mutating original catalog items
-  return ordered.map((track) => applyHookIntensity(track, hookIntensity));
+  return ordered.map((track) =>
+    applyHookIntensity(track, prefs.hookIntensity)
+  );
 }
 
 function orderByBpmFlow(tracks: Track[]): Track[] {
   if (tracks.length <= 2) return tracks;
   const remaining = [...tracks];
-  const result: Track[] = [remaining.shift()!];
+  // Start with a random pick from the top 3 candidates so opening track varies every time
+  const startIdx = Math.floor(Math.random() * Math.min(3, remaining.length));
+  const result: Track[] = [remaining.splice(startIdx, 1)[0]];
 
   while (remaining.length > 0) {
     const prev = result[result.length - 1];
@@ -83,13 +164,13 @@ function orderByBpmFlow(tracks: Track[]): Track[] {
     let bestCost = Number.POSITIVE_INFINITY;
     for (let i = 0; i < remaining.length; i++) {
       const cand = remaining[i];
-      // Treat half-time / double-time BPM as compatible (e.g. 75 vs 150 BPM)
       const directDiff = Math.abs(cand.bpm - prev.bpm);
       const halfDiff = Math.abs(cand.bpm * 2 - prev.bpm);
       const doubleDiff = Math.abs(cand.bpm - prev.bpm * 2);
       const bpmCost = Math.min(directDiff, halfDiff, doubleDiff);
-      const energyCost = Math.abs(cand.energy - prev.energy) * 0.4;
-      const cost = bpmCost + energyCost;
+      const energyCost = Math.abs(cand.energy - prev.energy) * 0.35;
+      const randomTieBreak = Math.random() * 6;
+      const cost = bpmCost + energyCost + randomTieBreak;
       if (cost < bestCost) {
         bestCost = cost;
         bestIdx = i;

@@ -1,9 +1,23 @@
+export type LanguageId = "hindi" | "punjabi" | "english" | "all";
+
+export type MoodId =
+  | "dance"
+  | "romantic"
+  | "hiphop"
+  | "house"
+  | "retro"
+  | "chill";
+
+export type EraId = "trending" | "old" | "mix";
+
+// Legacy vibe alias kept for compatibility with room snapshots & saved sets
 export type VibeId =
   | "bollywood-punjabi"
   | "house-techno"
   | "hiphop-trap"
   | "throwback-2000s"
-  | "pregame-chill";
+  | "pregame-chill"
+  | MoodId;
 
 export type EnergyCurveId = "warmup-peak" | "nonstop-peak" | "chill-groove";
 
@@ -15,6 +29,15 @@ export type CrossfadeDuration = 3 | 5 | 8;
 
 export type DeckId = "A" | "B";
 
+export interface PartyPreferences {
+  languages: LanguageId[];
+  moods: MoodId[];
+  era: EraId;
+  artists: string[];
+  energyCurve: EnergyCurveId;
+  hookIntensity: HookIntensityId;
+}
+
 export interface Track {
   id: string;
   title: string;
@@ -22,6 +45,10 @@ export interface Track {
   youtubeId: string;
   bpm: number;
   energy: number; // 1 - 100
+  language: Exclude<LanguageId, "all">;
+  moods: MoodId[];
+  era: Exclude<EraId, "mix">;
+  year: number;
   vibeTags: VibeId[];
   hookStartSec: number;
   hookEndSec: number;
@@ -63,6 +90,10 @@ export interface DeckState {
 export interface RoomSnapshot {
   code: string;
   vibe: VibeId;
+  languages: LanguageId[];
+  moods: MoodId[];
+  era: EraId;
+  artists: string[];
   energyCurve: EnergyCurveId;
   hookIntensity: HookIntensityId;
   crossfadeSec: CrossfadeDuration;
@@ -83,6 +114,10 @@ export interface SavedPartySetRecord {
   userEmail: string;
   name: string;
   vibe: VibeId;
+  languages?: LanguageId[];
+  moods?: MoodId[];
+  era?: EraId;
+  artists?: string[];
   energyCurve: EnergyCurveId;
   hookIntensity: HookIntensityId;
   trackIds: string[];

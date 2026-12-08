@@ -7,7 +7,10 @@ import {
   DeckId,
   DeckState,
   EnergyCurveId,
+  EraId,
   HookIntensityId,
+  LanguageId,
+  MoodId,
   QueueTrack,
   Track,
   VibeId,
@@ -75,8 +78,12 @@ interface AumixStoreState {
   isCrossfading: boolean;
   crossfadeProgress: number; // 0..1
 
-  // Set configuration
+  // Set configuration (strictly enforced throughout party)
   vibe: VibeId;
+  languages: LanguageId[];
+  moods: MoodId[];
+  era: EraId;
+  artists: string[];
   energyCurve: EnergyCurveId;
   hookIntensity: HookIntensityId;
   queue: QueueTrack[];
@@ -101,7 +108,11 @@ interface AumixStoreState {
   // Actions
   setCatalog: (tracks: Track[]) => void;
   initPartySession: (params: {
-    vibe: VibeId;
+    vibe?: VibeId;
+    languages?: LanguageId[];
+    moods?: MoodId[];
+    era?: EraId;
+    artists?: string[];
     energyCurve: EnergyCurveId;
     hookIntensity: HookIntensityId;
     roomCode: string;
@@ -118,6 +129,7 @@ interface AumixStoreState {
   updateHookWindow: (deckId: DeckId, startSec: number, endSec: number) => void;
   cueTrackOnStandby: (track: Track) => void;
   replaceStandbyTrack: () => void;
+  reshuffleQueue: () => void;
   swapDecksAfterCrossfade: () => void;
   setQueue: (queue: QueueTrack[]) => void;
   addLocalTracksToQueue: (tracks: Track[]) => void;
@@ -147,6 +159,10 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
   crossfadeProgress: 0,
 
   vibe: "bollywood-punjabi",
+  languages: ["hindi"],
+  moods: ["dance"],
+  era: "mix",
+  artists: [],
   energyCurve: "warmup-peak",
   hookIntensity: "fast-45",
   queue: [],
@@ -170,6 +186,10 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
 
   initPartySession: ({
     vibe,
+    languages = ["hindi"],
+    moods = ["dance"],
+    era = "mix",
+    artists = [],
     energyCurve,
     hookIntensity,
     roomCode,
@@ -180,7 +200,14 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
     const sourceCatalog = tracks ?? get().catalog;
     const curated = generateCuratedSet(
       sourceCatalog,
-      vibe,
+      {
+        languages,
+        moods,
+        era,
+        artists,
+        energyCurve,
+        hookIntensity,
+      },
       energyCurve,
       hookIntensity,
       25
@@ -205,7 +232,11 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
     }
 
     set({
-      vibe,
+      vibe: vibe ?? moods[0] ?? "bollywood-punjabi",
+      languages,
+      moods,
+      era,
+      artists,
       energyCurve,
       hookIntensity,
       roomCode,
@@ -327,6 +358,50 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
       };
     }),
 
+  reshuffleQueue: () =>
+    set((state) => {
+      const activeTrackId =
+        (state.activeDeck === "A" ? state.deckA.track?.id : state.deckB.track?.id) ??
+        null;
+      const fresh = generateCuratedSet(
+        state.catalog,
+        {
+          languages: state.languages,
+          moods: state.moods,
+          era: state.era,
+          artists: state.artists,
+          energyCurve: state.energyCurve,
+          hookIntensity: state.hookIntensity,
+        },
+        state.energyCurve,
+        state.hookIntensity,
+        25
+      ).filter((t) => t.id !== activeTrackId);
+
+      const [nextStandby, ...rest] = fresh;
+      const standbyId: DeckId = state.activeDeck === "A" ? "B" : "A";
+      const nextQueue: QueueTrack[] = rest.map((t, idx) => ({
+        ...t,
+        queueItemId: `qi-reshuffle-${t.id}-${Date.now()}-${idx}`,
+        upvotes: 0,
+        downvotes: 0,
+        score: 0,
+      }));
+      const nextStandbyDeck = makeDeckForTrack(
+        standbyId,
+        nextStandby ?? null,
+        state.hookIntensity,
+        0,
+        false
+      );
+      return {
+        queue: nextQueue,
+        ...(standbyId === "A"
+          ? { deckA: nextStandbyDeck }
+          : { deckB: nextStandbyDeck }),
+      };
+    }),
+
   swapDecksAfterCrossfade: () =>
     set((state) => {
       const outgoingId = state.activeDeck;
@@ -342,16 +417,24 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
       let upcomingTrack: Track | null = nextQueued ?? null;
       let nextQueue = restQueue;
 
-      // Auto-replenish if queue is empty so autonomous DJ never runs dry
+      // Auto-replenish STRICTLY within user's selected languages, moods, era & artists
       if (!upcomingTrack) {
         const refill = generateCuratedSet(
           state.catalog,
-          state.vibe,
+          {
+            languages: state.languages,
+            moods: state.moods,
+            era: state.era,
+            artists: state.artists,
+            energyCurve: state.energyCurve,
+            hookIntensity: state.hookIntensity,
+          },
           state.energyCurve,
           state.hookIntensity,
-          10
-        );
-        upcomingTrack = refill[0] ?? null;
+          15
+        ).filter((t) => t.id !== incomingDeck.track?.id);
+
+        upcomingTrack = refill[0] ?? incomingDeck.track;
         nextQueue = refill.slice(1).map((t, idx) => ({
           ...t,
           queueItemId: `qi-refill-${t.id}-${Date.now()}-${idx}`,
@@ -388,7 +471,6 @@ export const useAumixStore = create<AumixStoreState>((set, get) => ({
 
   setQueue: (queue) =>
     set((state) => {
-      // Also keep the standby deck synced with the #1 queued track if standby isn't mid-crossfade
       const standbyId: DeckId = state.activeDeck === "A" ? "B" : "A";
       const standbyDeck = standbyId === "A" ? state.deckA : state.deckB;
       if (!state.isCrossfading && queue.length > 0 && !standbyDeck.isPlaying) {

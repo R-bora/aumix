@@ -14,6 +14,10 @@ model Track {
   youtubeId       String          @unique
   bpm             Int
   energy          Int             @default(80)
+  language        String          @default("hindi")
+  moods           String[]        @default(["dance"])
+  era             String          @default("trending")
+  year            Int             @default(2023)
   vibeTags        String[]
   hookStartSec    Int
   hookEndSec      Int
